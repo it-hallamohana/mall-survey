@@ -81,13 +81,13 @@ export default function SummaryCards({ stats, months = [], loading }) {
       chart: <Sparkline values={curDaily} color={BRAND.orange} />,
     },
     {
-      label: 'Tingkat Kepuasan', icon: Smile, color: BRAND.teal, suffix: '%',
+      label: 'Tingkat Kepuasan', icon: Smile, color: BRAND.teal, suffix: '%', decimals: 1,
       value: stats?.satisfiedPercentage || 0,
       foot: <span className="text-[11px] text-[#6B6B7B]">Puas + Sangat Puas</span>,
       ring: true,
     },
     {
-      label: 'Akan Kembali', icon: Repeat, color: BRAND.purple, suffix: '%',
+      label: 'Akan Kembali', icon: Repeat, color: BRAND.purple, suffix: '%', decimals: 1,
       value: stats?.revisitPercentage || 0,
       foot: <span className="text-[11px] text-[#6B6B7B]">Jawab "Ya" dalam 1 bulan</span>,
       ring: true,
@@ -108,9 +108,9 @@ export default function SummaryCards({ stats, months = [], loading }) {
               </div>
             </div>
             {c.ring ? (
-              <div className="relative flex items-center gap-3">
+              <div className="relative flex items-center gap-2.5 sm:gap-3">
                 <Ring pct={c.value} color={c.color} />
-                <AnimatedNumber value={c.value} suffix={c.suffix} className="font-display text-3xl sm:text-4xl font-extrabold text-[#14141F]" />
+                <AnimatedNumber value={c.value} decimals={c.decimals} suffix={c.suffix} className="font-display text-2xl sm:text-3xl md:text-4xl font-extrabold text-[#14141F]" />
               </div>
             ) : (
               <>

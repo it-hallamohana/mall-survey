@@ -1,7 +1,8 @@
 import { supabase } from '../lib/supabase';
+import { distributePctTenths } from '../utils/percentage';
 
 // Helper to fetch ALL rows, bypassing Supabase's 1000-row default limit.
-// Uses pagination under the hood.
+// Uses deterministic id ordering so multi-page pagination never skips or duplicates rows.
 const fetchAllRows = async (tableName, selectColumns, filters) => {
   const PAGE_SIZE = 1000;
   let allData = [];
@@ -12,6 +13,7 @@ const fetchAllRows = async (tableName, selectColumns, filters) => {
     let query = supabase
       .from(tableName)
       .select(selectColumns)
+      .order('id', { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
     query = applyFilters(query, filters);
@@ -62,12 +64,15 @@ const applyFilters = (query, filters) => {
   return filteredQuery;
 };
 
-// Normalisasi item JSONB array yang duplikat karena beda spasi/kapitalisasi.
-// Pendekatan: normalisasi key dengan menghapus semua spasi di sekitar separator (/, ,)
-// lalu cocokkan ke bentuk kanonikal.
+// Normalisasi item JSONB array yang duplikat karena beda spasi/kapitalisasi/typo.
 const JSONB_CANONICAL = {
+  'cafe & coffee shop': 'Cafe & Coffee Shop',
   'spanduk/banner': 'Spanduk/Banner',
   'koran,majalah,radio/tv': 'Koran, Majalah, Radio/TV',
+  'koran,majalah/radio/tv': 'Koran, Majalah, Radio/TV',
+  'koran/majalah/radio/tv': 'Koran, Majalah, Radio/TV',
+  'koran majalah/radio/tv': 'Koran, Majalah, Radio/TV',
+  'koran majalan/radio/tv': 'Koran, Majalah, Radio/TV',
   'koran majalah radio/tv': 'Koran, Majalah, Radio/TV',
   'koran majalah radio tv': 'Koran, Majalah, Radio/TV',
   'teman/keluarga': 'Teman/Keluarga',
@@ -77,11 +82,10 @@ const JSONB_CANONICAL = {
 const normalizeJsonbItem = (item) => {
   if (!item) return item;
   const trimmed = item.trim();
-  // Collapse semua spasi di sekitar / dan , lalu lowercase untuk lookup
   const key = trimmed.toLowerCase()
-    .replace(/\s*\/\s*/g, '/')    // "Spanduk/ Banner" → "spanduk/banner"
-    .replace(/\s*,\s*/g, ',')     // "Koran, Majalah" → "koran,majalah"
-    .replace(/\s+/g, ' ');        // multiple spaces → single space
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*,\s*/g, ',')
+    .replace(/\s+/g, ' ');
   return JSONB_CANONICAL[key] || trimmed;
 };
 
@@ -100,29 +104,44 @@ const processJsonbArray = (data, field) => {
 
 const normalizeCity = (city) => {
   if (!city) return 'Lainnya';
-  const c = city.trim().toLowerCase();
+  const c = city.replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '').trim().toLowerCase();
   
-  // Deteksi variasi Pekanbaru
+  // Deteksi variasi & typo Pekanbaru
   if (
-    c === 'pku' || 
-    c.includes('pekanbaru') || 
+    c === 'pku' ||
+    c === 'pkku' ||
+    c.includes('pekanbaru') ||
+    c.includes('pekannbaru') ||
     c.includes('pekanbru') ||
+    c.includes('pekanabru') ||
+    c.includes('pekanbatu') ||
+    c.includes('pekanbatru') ||
+    c.includes('pekanbabatu') ||
+    c.includes('pekanbarh') ||
+    c.includes('pekabaru') ||
     c.includes('pkanbaru') ||
-    c.includes('pekan baru') || 
-    c.includes('panam') || 
-    c.includes('rumbai') || 
-    c.includes('marpoyan') || 
-    c.includes('tampang') || 
+    c.includes('prkanbaru') ||
+    c.includes('perkanbaru') ||
+    c.includes('peikanbaru') ||
+    c.includes('pelanbaru') ||
+    c.includes('pekan baru') ||
+    c.includes('panam') ||
+    c.includes('rumbai') ||
+    c.includes('marpoyan') ||
+    c.includes('tampang') ||
     c.includes('sukajadi') ||
+    c.includes('harapan raya') ||
+    c.includes('pasir putih') ||
     c.includes('jalan ') ||
-    c.includes('jl. ') ||
+    c.includes('jln ') ||
+    c.includes('jl.') ||
     c.includes('jl ')
   ) {
     return 'Pekanbaru';
   }
 
   // Deteksi variasi Kampar / Bangkinang
-  if (c.includes('kampar') || c.includes('bangkinang') || c.includes('siak hulu') || c.includes('kubang')) {
+  if (c.includes('kampar') || c.includes('bangkinang') || c.includes('siak hulu') || c.includes('kubang') || c.includes('tapung') || c.includes('petapahan')) {
     return 'Kampar';
   }
 
@@ -132,12 +151,12 @@ const normalizeCity = (city) => {
   }
 
   // Deteksi variasi Duri / Bengkalis
-  if (c.includes('duri') || c.includes('bengkalis') || c.includes('mandau')) {
+  if ((c.includes('duri') && !c.includes('durian')) || c.includes('bengkalis') || c.includes('mandau')) {
     return 'Duri / Bengkalis';
   }
 
   // Deteksi Siak
-  if (c.includes('siak') && !c.includes('siak hulu')) {
+  if ((c.includes('siak') && !c.includes('siak hulu')) || c.includes('perawang')) {
     return 'Siak';
   }
 
@@ -185,6 +204,7 @@ const ORDINAL_ORDERS = {
   visit_duration: ['< 1 jam', '1–2 jam', '2–3 jam', '> 3 jam'],
   estimated_spending: ['< Rp100.000', 'Rp100.000–Rp500.000', '> Rp500.000'],
   satisfaction_level: ['Kurang Puas', 'Cukup', 'Puas', 'Sangat Puas'],
+  revisit_intention: ['Ya', 'Mungkin', 'Tidak'],
   family_entertainment_importance: ['Tidak penting', 'Biasa saja', 'Penting', 'Sangat penting'],
   event_visit_interest: ['Kurang tertarik', 'Tertarik', 'Sangat tertarik'],
   food_variety: ['Kurang beragam', 'Cukup lengkap', 'Sangat lengkap'],
@@ -204,7 +224,8 @@ const processFieldOrdered = (data, field) => {
   const counts = {};
   data.forEach(row => {
     if (row[field]) {
-      counts[row[field]] = (counts[row[field]] || 0) + 1;
+      const val = field === 'revisit_intention' && row[field] === 'Yes' ? 'Ya' : row[field];
+      counts[val] = (counts[val] || 0) + 1;
     }
   });
 
@@ -218,46 +239,135 @@ const processFieldOrdered = (data, field) => {
   return Object.keys(counts).map(name => ({ name, value: counts[name] })).sort((a, b) => b.value - a.value);
 };
 
-export const fetchSurveyStats = async (filters) => {
-  const data = await fetchAllRows('survey_responses', 'created_at, revisit_intention, satisfaction_level', filters);
-  
+// Hitung persentase Puas+Sangat Puas dan Kembali (Ya) dari distribusi yang persis sama dengan Donut chart
+// menggunakan Largest Remainder Method (0,1%) agar KPI card dan Donut chart 100% sinkron.
+const computeSyncedSatisfactionAndRevisit = (data) => {
+  const satDist = processFieldOrdered(data, 'satisfaction_level');
+  const satTenths = distributePctTenths(satDist.map(d => d.value));
+  let satPosTenths = 0;
+  satDist.forEach((d, idx) => {
+    if (d.name === 'Puas' || d.name === 'Sangat Puas') satPosTenths += satTenths[idx];
+  });
+
+  const revDist = processFieldOrdered(data, 'revisit_intention');
+  const revTenths = distributePctTenths(revDist.map(d => d.value));
+  let revYesTenths = 0;
+  revDist.forEach((d, idx) => {
+    if (d.name === 'Ya') revYesTenths += revTenths[idx];
+  });
+
+  return {
+    satDist,
+    revDist,
+    satisfiedPercentage: satPosTenths / 10,
+    revisitPercentage: revYesTenths / 10,
+  };
+};
+
+const buildStatsFromRows = (data) => {
   const totalResponses = data.length;
-  
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  
   const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-  
+
   let todayResponses = 0;
   let monthResponses = 0;
-  let revisitYes = 0;
-  let satisfied = 0;
-  const satisfactionCounts = {};
-  
   data.forEach(row => {
     const d = new Date(row.created_at);
     if (d >= today) todayResponses++;
     if (d >= monthStart) monthResponses++;
-    
-    if (row.revisit_intention === 'Ya' || row.revisit_intention === 'Yes') revisitYes++;
-    if (row.satisfaction_level === 'Puas' || row.satisfaction_level === 'Sangat Puas') satisfied++;
-    
-    if (row.satisfaction_level) {
-      satisfactionCounts[row.satisfaction_level] = (satisfactionCounts[row.satisfaction_level] || 0) + 1;
-    }
   });
-  
-  const revisitPercentage = totalResponses > 0 ? Math.round((revisitYes / totalResponses) * 100) : 0;
-  const satisfiedPercentage = totalResponses > 0 ? Math.round((satisfied / totalResponses) * 100) : 0;
-  
+
+  const { satDist, satisfiedPercentage, revisitPercentage } = computeSyncedSatisfactionAndRevisit(data);
+
   return {
     totalResponses,
     todayResponses,
     monthResponses,
     revisitPercentage,
     satisfiedPercentage,
-    satisfactionDistribution: Object.keys(satisfactionCounts).map(name => ({ name, value: satisfactionCounts[name] }))
+    satisfactionDistribution: satDist,
   };
+};
+
+const buildDemographicsFromRows = (data) => {
+  const cityCounts = {};
+  data.forEach(row => {
+    if (row.city) {
+      const normalized = normalizeCity(row.city);
+      cityCounts[normalized] = (cityCounts[normalized] || 0) + 1;
+    }
+  });
+  const normalizedCities = Object.keys(cityCounts)
+    .map(name => ({ name, value: cityCounts[name] }))
+    .sort((a, b) => b.value - a.value);
+
+  return {
+    ageGroups: processFieldOrdered(data, 'age_group'),
+    genders: processField(data, 'gender'),
+    cities: normalizedCities.slice(0, 10),
+  };
+};
+
+const buildBehaviorFromRows = (data) => ({
+  visitFrequency: processFieldOrdered(data, 'visit_frequency'),
+  visitPurpose: processField(data, 'visit_purpose'),
+  companions: processField(data, 'companions'),
+  visitDuration: processFieldOrdered(data, 'visit_duration'),
+  estimatedSpending: processFieldOrdered(data, 'estimated_spending'),
+});
+
+const buildFnbFromRows = (data) => ({
+  foodVariety: processFieldOrdered(data, 'food_variety'),
+  desiredFnbTenants: processJsonbArray(data, 'desired_fnb_tenants'),
+  diningFactors: processJsonbArray(data, 'dining_factors'),
+  requestedTenants: data.map(r => r.requested_tenants).filter(t => t && t.trim() !== ''),
+});
+
+const buildEntertainmentFromRows = (data) => ({
+  entertainmentAreas: processJsonbArray(data, 'entertainment_areas'),
+  familyEntertainmentImportance: processFieldOrdered(data, 'family_entertainment_importance'),
+  desiredEvents: processJsonbArray(data, 'desired_events'),
+  eventVisitInterest: processFieldOrdered(data, 'event_visit_interest'),
+});
+
+const buildPromoFromRows = (data) => ({
+  preferredPromotions: processJsonbArray(data, 'preferred_promotions'),
+  promotionInfoSources: processJsonbArray(data, 'promotion_information_sources'),
+  effectiveMediaChannels: processJsonbArray(data, 'effective_media_channels'),
+});
+
+const buildExperienceFromRows = (data) => ({
+  satisfactionLevel: processFieldOrdered(data, 'satisfaction_level'),
+  revisitIntention: processFieldOrdered(data, 'revisit_intention'),
+  visitorSuggestions: data.map(r => r.visitor_suggestions).filter(t => t && t.trim() !== ''),
+});
+
+// Fetch satu snapshot data utuh agar semua section & KPI card 100% sinkron tanpa race condition
+export const fetchDashboardBundle = async (filters) => {
+  const cols = [
+    'id', 'created_at', 'age_group', 'gender', 'city',
+    'visit_frequency', 'visit_purpose', 'companions', 'visit_duration', 'estimated_spending',
+    'food_variety', 'desired_fnb_tenants', 'dining_factors', 'requested_tenants',
+    'entertainment_areas', 'family_entertainment_importance', 'desired_events', 'event_visit_interest',
+    'preferred_promotions', 'promotion_information_sources', 'effective_media_channels',
+    'satisfaction_level', 'revisit_intention', 'visitor_suggestions',
+  ].join(', ');
+  const data = await fetchAllRows('survey_responses', cols, filters);
+  return {
+    stats: buildStatsFromRows(data),
+    demographics: buildDemographicsFromRows(data),
+    behavior: buildBehaviorFromRows(data),
+    fnb: buildFnbFromRows(data),
+    entertainment: buildEntertainmentFromRows(data),
+    promo: buildPromoFromRows(data),
+    experience: buildExperienceFromRows(data),
+  };
+};
+
+export const fetchSurveyStats = async (filters) => {
+  const data = await fetchAllRows('survey_responses', 'id, created_at, revisit_intention, satisfaction_level', filters);
+  return buildStatsFromRows(data);
 };
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -265,11 +375,9 @@ const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Se
 const MONTH_LONG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 // Tren bulanan: abaikan filter tanggal, tapi hormati filter lain (usia, gender, dll).
-// Mengembalikan semua bulan dari respons pertama sampai bulan ini (bulan kosong = 0),
-// plus rincian harian per bulan untuk drill-down.
 export const fetchMonthlyTrend = async (filters) => {
   const nonDateFilters = { ...(filters || {}), dateFrom: '', dateTo: '' };
-  const data = await fetchAllRows('survey_responses', 'created_at, satisfaction_level, revisit_intention', nonDateFilters);
+  const data = await fetchAllRows('survey_responses', 'id, created_at, satisfaction_level, revisit_intention', nonDateFilters);
 
   const buckets = {};
   let minDate = null;
@@ -279,11 +387,9 @@ export const fetchMonthlyTrend = async (filters) => {
     if (isNaN(d)) return;
     if (!minDate || d < minDate) minDate = d;
     const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
-    if (!buckets[key]) buckets[key] = { total: 0, satisfied: 0, revisit: 0, days: {} };
+    if (!buckets[key]) buckets[key] = { rows: [], days: {} };
     const b = buckets[key];
-    b.total++;
-    if (row.satisfaction_level === 'Puas' || row.satisfaction_level === 'Sangat Puas') b.satisfied++;
-    if (row.revisit_intention === 'Ya') b.revisit++;
+    b.rows.push(row);
     const day = d.getDate();
     b.days[day] = (b.days[day] || 0) + 1;
   });
@@ -296,7 +402,11 @@ export const fetchMonthlyTrend = async (filters) => {
   let m = minDate.getMonth();
   while (y < now.getFullYear() || (y === now.getFullYear() && m <= now.getMonth())) {
     const key = `${y}-${pad2(m + 1)}`;
-    const b = buckets[key] || { total: 0, satisfied: 0, revisit: 0, days: {} };
+    const b = buckets[key] || { rows: [], days: {} };
+    const total = b.rows.length;
+    const { satisfiedPercentage, revisitPercentage } = total
+      ? computeSyncedSatisfactionAndRevisit(b.rows)
+      : { satisfiedPercentage: 0, revisitPercentage: 0 };
     const daysInMonth = new Date(y, m + 1, 0).getDate();
     const daily = Array.from({ length: daysInMonth }, (_, i) => ({ day: i + 1, value: b.days[i + 1] || 0 }));
     months.push({
@@ -307,9 +417,9 @@ export const fetchMonthlyTrend = async (filters) => {
       longLabel: `${MONTH_LONG[m]} ${y}`,
       dateFrom: `${y}-${pad2(m + 1)}-01`,
       dateTo: `${y}-${pad2(m + 1)}-${pad2(daysInMonth)}`,
-      total: b.total,
-      satisfiedPct: b.total ? Math.round((b.satisfied / b.total) * 100) : 0,
-      revisitPct: b.total ? Math.round((b.revisit / b.total) * 100) : 0,
+      total,
+      satisfiedPct: satisfiedPercentage,
+      revisitPct: revisitPercentage,
       daily,
     });
     m++;
@@ -319,83 +429,33 @@ export const fetchMonthlyTrend = async (filters) => {
 };
 
 export const fetchDemographicsData = async (filters) => {
-  const data = await fetchAllRows('survey_responses', 'age_group, gender, city', filters);
-
-  // Normalisasi kota agar 'Pekanbaru', 'pekanbaru', 'PEKANBARU', 'pku' disatukan
-  const cityCounts = {};
-  data.forEach(row => {
-    if (row.city) {
-      const normalized = normalizeCity(row.city);
-      cityCounts[normalized] = (cityCounts[normalized] || 0) + 1;
-    }
-  });
-  const normalizedCities = Object.keys(cityCounts)
-    .map(name => ({ name, value: cityCounts[name] }))
-    .sort((a, b) => b.value - a.value);
-  
-  return {
-    ageGroups: processFieldOrdered(data, 'age_group'),
-    genders: processField(data, 'gender'),
-    cities: normalizedCities.slice(0, 10)
-  };
+  const data = await fetchAllRows('survey_responses', 'id, age_group, gender, city', filters);
+  return buildDemographicsFromRows(data);
 };
 
 export const fetchBehaviorData = async (filters) => {
-  const data = await fetchAllRows('survey_responses', 'visit_frequency, visit_purpose, companions, visit_duration, estimated_spending', filters);
-  
-  return {
-    visitFrequency: processFieldOrdered(data, 'visit_frequency'),
-    visitPurpose: processField(data, 'visit_purpose'),
-    companions: processField(data, 'companions'),
-    visitDuration: processFieldOrdered(data, 'visit_duration'),
-    estimatedSpending: processFieldOrdered(data, 'estimated_spending')
-  };
+  const data = await fetchAllRows('survey_responses', 'id, visit_frequency, visit_purpose, companions, visit_duration, estimated_spending', filters);
+  return buildBehaviorFromRows(data);
 };
 
 export const fetchFnbData = async (filters) => {
-  const data = await fetchAllRows('survey_responses', 'food_variety, desired_fnb_tenants, dining_factors, requested_tenants', filters);
-  
-  const requestedTenantsList = data.map(r => r.requested_tenants).filter(t => t && t.trim() !== '');
-  
-  return {
-    foodVariety: processFieldOrdered(data, 'food_variety'),
-    desiredFnbTenants: processJsonbArray(data, 'desired_fnb_tenants'),
-    diningFactors: processJsonbArray(data, 'dining_factors'),
-    requestedTenants: requestedTenantsList
-  };
+  const data = await fetchAllRows('survey_responses', 'id, food_variety, desired_fnb_tenants, dining_factors, requested_tenants', filters);
+  return buildFnbFromRows(data);
 };
 
 export const fetchEntertainmentData = async (filters) => {
-  const data = await fetchAllRows('survey_responses', 'entertainment_areas, family_entertainment_importance, desired_events, event_visit_interest', filters);
-  
-  return {
-    entertainmentAreas: processJsonbArray(data, 'entertainment_areas'),
-    familyEntertainmentImportance: processFieldOrdered(data, 'family_entertainment_importance'),
-    desiredEvents: processJsonbArray(data, 'desired_events'),
-    eventVisitInterest: processFieldOrdered(data, 'event_visit_interest')
-  };
+  const data = await fetchAllRows('survey_responses', 'id, entertainment_areas, family_entertainment_importance, desired_events, event_visit_interest', filters);
+  return buildEntertainmentFromRows(data);
 };
 
 export const fetchPromoData = async (filters) => {
-  const data = await fetchAllRows('survey_responses', 'preferred_promotions, promotion_information_sources, effective_media_channels', filters);
-  
-  return {
-    preferredPromotions: processJsonbArray(data, 'preferred_promotions'),
-    promotionInfoSources: processJsonbArray(data, 'promotion_information_sources'),
-    effectiveMediaChannels: processJsonbArray(data, 'effective_media_channels')
-  };
+  const data = await fetchAllRows('survey_responses', 'id, preferred_promotions, promotion_information_sources, effective_media_channels', filters);
+  return buildPromoFromRows(data);
 };
 
 export const fetchExperienceData = async (filters) => {
-  const data = await fetchAllRows('survey_responses', 'satisfaction_level, revisit_intention, visitor_suggestions', filters);
-  
-  const visitorSuggestionsList = data.map(r => r.visitor_suggestions).filter(t => t && t.trim() !== '');
-  
-  return {
-    satisfactionLevel: processFieldOrdered(data, 'satisfaction_level'),
-    revisitIntention: processField(data, 'revisit_intention'),
-    visitorSuggestions: visitorSuggestionsList
-  };
+  const data = await fetchAllRows('survey_responses', 'id, satisfaction_level, revisit_intention, visitor_suggestions', filters);
+  return buildExperienceFromRows(data);
 };
 
 export const fetchResponses = async (filters, page = 1, pageSize = 10, sortField = 'created_at', sortDirection = 'desc', searchTerm = '') => {
@@ -436,7 +496,6 @@ export const fetchResponseDetail = async (id) => {
 
 export const exportResponses = async (filters) => {
   const data = await fetchAllRows('survey_responses', '*', filters);
-  // Sort by date descending client-side
   data.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   return data;
 };

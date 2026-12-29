@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, ChevronDown, MousePointerClick } from 'lucide-react';
+import { distributePctTenths, formatTenthsPct } from '../../../utils/percentage';
 
 // ---------------------------------------------------------------------------
 // Palette (PXchange brand guide)
@@ -26,13 +27,18 @@ export const COLOR_MAPS = {
 };
 
 export const fmtNum = (n) => (n ?? 0).toLocaleString('id-ID');
+export const fmtPctValue = (pct) => {
+  const num = Number(pct) || 0;
+  if (num === 0) return '0%';
+  if (Math.round(num * 10) === 1000) return '100%';
+  return `${num.toFixed(1).replace('.', ',')}%`;
+};
 export const fmtPct = (part, total) => {
-  if (!total) return '0%';
+  if (!total || !part) return '0%';
   const p = (part / total) * 100;
-  if (p === 0) return '0%';
-  if (p < 1) return `${p.toFixed(1).replace('.', ',')}%`;
-  if (p < 10) return `${p.toFixed(1).replace('.', ',').replace(',0', '')}%`;
-  return `${Math.round(p)}%`;
+  if (p < 0.1) return '<0,1%';
+  if (Math.round(p * 10) === 1000) return '100%';
+  return `${p.toFixed(1).replace('.', ',')}%`;
 };
 
 // ---------------------------------------------------------------------------
@@ -60,9 +66,18 @@ export function useCountUp(value, duration = 1000) {
   return display;
 }
 
-export function AnimatedNumber({ value, suffix = '', className = '' }) {
+export function AnimatedNumber({ value, suffix = '', decimals = 0, className = '' }) {
   const v = useCountUp(value);
-  return <span className={`tabular ${className}`}>{Math.round(v).toLocaleString('id-ID')}{suffix}</span>;
+  const formatted = useMemo(() => {
+    if (decimals > 0) {
+      const tenths = Math.round(v * 10);
+      if (tenths === 0) return '0';
+      if (tenths === 1000 && suffix === '%') return '100';
+      return v.toLocaleString('id-ID', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    }
+    return Math.round(v).toLocaleString('id-ID');
+  }, [v, decimals, suffix]);
+  return <span className={`tabular ${className}`}>{formatted}{suffix}</span>;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +149,9 @@ export const EmptyState = ({ text = 'Belum ada data' }) => (
 // ---------------------------------------------------------------------------
 export function BarList({ data = [], total, color, colors, maxItems = 8, onSelect, activeName, unitLabel = 'responden', rankOffset = 0, maxValue }) {
   const [expanded, setExpanded] = useState(false);
+  const isPartOfWhole = total === undefined;
   const base = total ?? data.reduce((s, d) => s + d.value, 0);
+  const tenths = useMemo(() => (isPartOfWhole ? distributePctTenths(data.map(d => d.value)) : null), [data, isPartOfWhole]);
   const max = maxValue || Math.max(1, ...data.map(d => d.value));
   const shown = expanded ? data : data.slice(0, maxItems);
 
@@ -146,6 +163,7 @@ export function BarList({ data = [], total, color, colors, maxItems = 8, onSelec
         {shown.map((item, i) => {
           const c = colors?.[item.name] || color || PALETTE[i % PALETTE.length];
           const isActive = activeName === item.name;
+          const pctLabel = tenths ? formatTenthsPct(tenths[i], item.value) : fmtPct(item.value, base);
           const Tag = onSelect ? 'button' : 'div';
           return (
             <Tag
@@ -166,7 +184,7 @@ export function BarList({ data = [], total, color, colors, maxItems = 8, onSelec
                 </div>
                 <div className="flex items-baseline gap-2 shrink-0">
                   <span className="text-[13px] font-bold tabular text-[#14141F]">{fmtNum(item.value)}</span>
-                  <span className="text-[11px] font-semibold tabular w-11 text-right" style={{ color: c }}>{fmtPct(item.value, base)}</span>
+                  <span className="text-[11px] font-semibold tabular w-12 text-right" style={{ color: c }}>{pctLabel}</span>
                 </div>
               </div>
               <div className="barlist-track ml-7">
@@ -194,14 +212,18 @@ export function BarList({ data = [], total, color, colors, maxItems = 8, onSelec
 }
 
 // ---------------------------------------------------------------------------
-// Donut — pure SVG, hover syncs with legend, all percentages visible in legend
+// Donut — pure SVG, hover syncs with legend, all percentages sum to 100,0%
 // ---------------------------------------------------------------------------
 export function Donut({ data = [], colorMap, onSelect, activeName, centerLabel = 'Responden', size = 200, wide = false }) {
   const [hover, setHover] = useState(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => { const t = setTimeout(() => setMounted(true), 50); return () => clearTimeout(t); }, []);
 
-  const items = data.filter(d => d.value > 0);
+  const allTenths = useMemo(() => distributePctTenths(data.map(d => d.value)), [data]);
+  const items = useMemo(
+    () => data.map((d, idx) => ({ ...d, tenths: allTenths[idx] || 0 })).filter(d => d.value > 0),
+    [data, allTenths]
+  );
   const total = items.reduce((s, d) => s + d.value, 0);
   const r = 42;
   const C = 2 * Math.PI * r;
@@ -211,7 +233,13 @@ export function Donut({ data = [], colorMap, onSelect, activeName, centerLabel =
     let acc = 0;
     return items.map((d, i) => {
       const len = total ? (d.value / total) * C : 0;
-      const seg = { ...d, color: colorMap?.[d.name] || PALETTE[i % PALETTE.length], len: Math.max(0.6, len - gap), offset: acc };
+      const seg = {
+        ...d,
+        pctLabel: formatTenthsPct(d.tenths, d.value),
+        color: colorMap?.[d.name] || PALETTE[i % PALETTE.length],
+        len: Math.max(0.6, len - gap),
+        offset: acc,
+      };
       acc += len;
       return seg;
     });
@@ -249,7 +277,7 @@ export function Donut({ data = [], colorMap, onSelect, activeName, centerLabel =
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-6">
           {focus ? (
             <>
-              <span className="font-display text-3xl font-extrabold tabular" style={{ color: focus.color }}>{fmtPct(focus.value, total)}</span>
+              <span className="font-display text-2xl font-extrabold tabular" style={{ color: focus.color }}>{focus.pctLabel}</span>
               <span className="text-[11px] font-semibold text-[#14141F] leading-tight mt-0.5 line-clamp-2">{focus.name}</span>
               <span className="text-[10px] text-[#6B6B7B] tabular">{fmtNum(focus.value)} orang</span>
             </>
@@ -277,7 +305,7 @@ export function Donut({ data = [], colorMap, onSelect, activeName, centerLabel =
               <span className="h-2.5 w-2.5 rounded-full shrink-0 transition-transform" style={{ background: s.color, transform: isFocus ? 'scale(1.4)' : 'scale(1)' }} />
               <span className="text-[13px] font-medium text-[#14141F] flex-1 truncate">{s.name}</span>
               <span className="text-[12px] text-[#6B6B7B] tabular">{fmtNum(s.value)}</span>
-              <span className="text-[13px] font-bold tabular w-12 text-right" style={{ color: s.color }}>{fmtPct(s.value, total)}</span>
+              <span className="text-[13px] font-bold tabular min-w-[48px] text-right" style={{ color: s.color }}>{s.pctLabel}</span>
             </button>
           );
         })}
@@ -292,6 +320,7 @@ export function Donut({ data = [], colorMap, onSelect, activeName, centerLabel =
 export function Columns({ data = [], color = BRAND.pink, colorMap, height = 200, onSelect, activeName }) {
   const [hover, setHover] = useState(null);
   const total = data.reduce((s, d) => s + d.value, 0);
+  const tenths = useMemo(() => distributePctTenths(data.map(d => d.value)), [data]);
   const max = Math.max(1, ...data.map(d => d.value));
   if (!total) return <EmptyState />;
 
@@ -303,6 +332,7 @@ export function Columns({ data = [], color = BRAND.pink, colorMap, height = 200,
         const focus = hover === d.name || activeName === d.name;
         const dim = (hover || activeName) && !focus;
         const opacity = colorMap ? 1 : 0.45 + (0.55 * (i + 1)) / data.length;
+        const pctLabel = formatTenthsPct(tenths[i], d.value);
         const Tag = onSelect ? 'button' : 'div';
         return (
           <Tag
@@ -314,7 +344,7 @@ export function Columns({ data = [], color = BRAND.pink, colorMap, height = 200,
             onClick={onSelect ? () => onSelect(d.name) : undefined}
             style={{ opacity: dim ? 0.4 : 1, transition: 'opacity 0.2s ease' }}
           >
-            <span className="text-[13px] font-extrabold tabular mb-0.5" style={{ color: c }}>{fmtPct(d.value, total)}</span>
+            <span className="text-[12px] sm:text-[13px] font-extrabold tabular mb-0.5" style={{ color: c }}>{pctLabel}</span>
             <span className={`text-[10px] tabular text-[#6B6B7B] mb-1.5 transition-opacity ${focus ? 'opacity-100' : 'opacity-0 sm:group-hover:opacity-100'}`}>{fmtNum(d.value)}</span>
             <div
               className="w-full max-w-[72px] rounded-t-xl rounded-b-md origin-bottom"
@@ -379,6 +409,12 @@ export function TextFeed({ items = [], placeholder = 'Cari...', accent = BRAND.p
 // ---------------------------------------------------------------------------
 export const topOf = (arr = []) => arr.reduce((b, d) => (!b || d.value > b.value ? d : b), null);
 export const sumOf = (arr = []) => arr.reduce((s, d) => s + d.value, 0);
+export const pctOfItem = (arr = [], name) => {
+  const idx = arr.findIndex(d => d.name === name);
+  if (idx < 0) return '0%';
+  const tenths = distributePctTenths(arr.map(d => d.value));
+  return formatTenthsPct(tenths[idx], arr[idx].value);
+};
 
 export const Insight = ({ children }) => (
   <span className="inline-flex items-start gap-2">

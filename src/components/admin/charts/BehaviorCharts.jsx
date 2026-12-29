@@ -1,6 +1,6 @@
 import React from 'react';
 import { Footprints, Target, UsersRound, Repeat2, Timer, Wallet } from 'lucide-react';
-import { Card, SectionHeader, BarList, Donut, Columns, ClickHint, SectionSkeleton, Insight, topOf, sumOf, fmtPct, BRAND } from '../ui/primitives';
+import { Card, SectionHeader, BarList, Donut, Columns, ClickHint, SectionSkeleton, Insight, topOf, pctOfItem, BRAND } from '../ui/primitives';
 
 export default function BehaviorCharts({ data, loading, filters = {}, onFilter, index = 2 }) {
   const topPurpose = topOf(data?.visitPurpose);
@@ -12,7 +12,7 @@ export default function BehaviorCharts({ data, loading, filters = {}, onFilter, 
         id="perilaku" index={index} icon={Footprints} color={BRAND.orange}
         title="Perilaku Kunjungan" subtitle="Seberapa sering, untuk apa, dan berapa lama"
         highlight={topPurpose && (
-          <Insight>Tujuan utama <b className="text-[#14141F]">{topPurpose.name}</b> ({fmtPct(topPurpose.value, sumOf(data.visitPurpose))}), paling sering datang bersama <b className="text-[#14141F]">{topComp?.name}</b>.</Insight>
+          <Insight>Tujuan utama <b className="text-[#14141F]">{topPurpose.name}</b> ({pctOfItem(data?.visitPurpose, topPurpose.name)}), paling sering datang bersama <b className="text-[#14141F]">{topComp?.name}</b>.</Insight>
         )}
       />
       {loading && !data ? <SectionSkeleton count={5} /> : (

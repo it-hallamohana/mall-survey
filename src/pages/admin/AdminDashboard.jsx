@@ -18,9 +18,7 @@ import {
   PartyPopper, Megaphone, Star, ArrowRight, Download, Sparkles, ArrowUp, Filter
 } from 'lucide-react';
 import {
-  fetchSurveyStats, fetchDemographicsData, fetchBehaviorData, fetchFnbData,
-  fetchEntertainmentData, fetchPromoData, fetchExperienceData, fetchResponses,
-  exportResponses, fetchMonthlyTrend
+  fetchDashboardBundle, fetchResponses, exportResponses, fetchMonthlyTrend
 } from '../../services/dashboardService';
 
 const EMPTY_FILTERS = { dateFrom: '', dateTo: '', ageGroup: '', gender: '', city: '', satisfactionLevel: '', visitPurpose: '' };
@@ -97,14 +95,13 @@ export default function AdminDashboard() {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    Promise.all([
-      fetchSurveyStats(activeFilters), fetchDemographicsData(activeFilters), fetchBehaviorData(activeFilters),
-      fetchFnbData(activeFilters), fetchEntertainmentData(activeFilters), fetchPromoData(activeFilters), fetchExperienceData(activeFilters),
-    ]).then(([stats, demographics, behavior, fnb, entertainment, promo, experience]) => {
-      if (!alive) return;
-      setData({ stats, demographics, behavior, fnb, entertainment, promo, experience });
-      setLastUpdated(new Date());
-    }).catch(err => console.error('Error loading dashboard data:', err))
+    fetchDashboardBundle(activeFilters)
+      .then((bundle) => {
+        if (!alive) return;
+        setData(bundle);
+        setLastUpdated(new Date());
+      })
+      .catch(err => console.error('Error loading dashboard data:', err))
       .finally(() => alive && setLoading(false));
     return () => { alive = false; };
   }, [activeFilters, refreshKey]);
@@ -373,7 +370,7 @@ export default function AdminDashboard() {
                 <MonthlyTrend months={months} loading={trendLoading} selectedKey={selectedMonth?.key} onSelectMonth={selectMonth} />
               </div>
 
-              <DemographicsCharts data={data.demographics} loading={loading} filters={activeFilters} onFilter={toggleFilter} index={1} />
+              <DemographicsCharts data={data.demographics} loading={loading} total={total} filters={activeFilters} onFilter={toggleFilter} index={1} />
               <BehaviorCharts data={data.behavior} loading={loading} filters={activeFilters} onFilter={toggleFilter} index={2} />
               <FnbCharts data={data.fnb} loading={loading} total={total} index={3} />
               <EntertainmentCharts data={data.entertainment} loading={loading} total={total} index={4} />

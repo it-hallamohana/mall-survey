@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { CalendarRange, TrendingUp, TrendingDown, Minus, X, Trophy, Activity } from 'lucide-react';
-import { BRAND, fmtNum, AnimatedNumber, Skeleton } from './ui/primitives';
+import { BRAND, fmtNum, fmtPctValue, AnimatedNumber, Skeleton } from './ui/primitives';
 
 const DailyTooltip = ({ active, payload, label, monthLabel }) => {
   if (!active || !payload?.length) return null;
@@ -117,7 +117,7 @@ export default function MonthlyTrend({ months = [], loading, selectedKey, onSele
             <p className="text-[11px] text-white/60">{hoverMonth.longLabel}</p>
             <p className="text-sm font-bold tabular">{fmtNum(hoverMonth.total)} responden</p>
             {hoverMonth.total > 0 && (
-              <p className="text-[10px] text-white/70 tabular">Puas {hoverMonth.satisfiedPct}% · Kembali {hoverMonth.revisitPct}%</p>
+              <p className="text-[10px] text-white/70 tabular">Puas {fmtPctValue(hoverMonth.satisfiedPct)} · Kembali {fmtPctValue(hoverMonth.revisitPct)}</p>
             )}
           </div>
         )}
@@ -144,8 +144,8 @@ export default function MonthlyTrend({ months = [], loading, selectedKey, onSele
                   {delta > 0 ? '+' : ''}{delta}% vs {prev.label}
                 </span>
               )}
-              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold tabular">Puas {focus.satisfiedPct}%</span>
-              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold tabular">Kembali {focus.revisitPct}%</span>
+              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold tabular">Puas {fmtPctValue(focus.satisfiedPct)}</span>
+              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold tabular">Kembali {fmtPctValue(focus.revisitPct)}</span>
               {selectedKey ? (
                 <button onClick={() => onSelectMonth(null)} className="inline-flex items-center gap-1 rounded-full bg-white text-[#14141F] px-3 py-1 text-xs font-bold hover:bg-white/90">
                   <X size={13} /> Semua bulan
